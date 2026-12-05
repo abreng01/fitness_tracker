@@ -1208,7 +1208,7 @@ function computePowerPoints(member, logs){
   // Gem trades — PP lands on the trade's day (kept out of pace/"earned" figures via tradeByDate)
   const tradeByDate = {};
   const tradeOnlyDates = new Set(); // days with nothing but a trade: skip the daily scoring so the trade can't change it
-  for(const t of getGemTrades(logs, member.id)){
+  for(const t of [...getGemTrades(logs, member.id), ...getBadgeTrades(logs, member.id)]){
     if(t.day > today || !(t.pp>0)) continue;
     if(!allDates.has(t.day)) tradeOnlyDates.add(t.day);
     allDates.add(t.day);
@@ -3572,9 +3572,86 @@ function CalCell({dateStr,member,logs,isToday,onClick,ppByDate,idx}){
 
 
 // ── Badge Drawer ──────────────────────────────────────────────────────────────
-function BadgeDrawerImpl({member, allEarned, acts, logs, onClose}){
+// Badge trade panel inside the Badges drawer — achievement badges only (level badges are PP milestones)
+function BadgeTradePanel({member,logs,allMembers,heldList,onBadgeTrade,onBack,onShow}){
+  const today=todayStr();
+  const[sel,setSel]=useState(()=>new Set());
+  const {son,dad}=agreeParties(allMembers||[]);
+  const freezes=!!(son&&son.id===member.id);
+  const byTier=["gold","silver","bronze"].map(t=>({t,list:heldList.filter(b=>b.tier===t)}));
+  const total=heldList.filter(b=>sel.has(b.id)).reduce((s,b)=>s+(BADGE_TRADE_PP[b.tier]||0),0);
+  const allPP=heldList.reduce((s,b)=>s+(BADGE_TRADE_PP[b.tier]||0),0);
+  const toggle=id=>setSel(s=>{ const n=new Set(s); n.has(id)?n.delete(id):n.add(id); return n; });
+  const setTier=(list,on)=>setSel(s=>{ const n=new Set(s); for(const b of list) on?n.add(b.id):n.delete(b.id); return n; });
+  let before=0, pact=null;
+  try{ before=computePowerPoints(member,logs).total||0;
+    if(dad&&son&&dad.id===member.id&&total>0){ const sonPP=computePowerPoints(son,logs).total||0; if(before+total>sonPP) pact={ahead:before+total-sonPP}; } }catch{}
+  const trades=getBadgeTrades(logs,member.id).slice().reverse();
+  const fz=gemFreezeInfo(logs,member.id,today);
+  const all=getMemberBadges(member);
+  const doTrade=()=>{
+    if(!total) return;
+    const ids=heldList.filter(b=>sel.has(b.id)).map(b=>b.id);
+    const tid="bt_"+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+    onBadgeTrade(member.id,tid,{day:today,at:new Date().toISOString(),badges:ids,pp:total,freeze:freezes?GEM_FREEZE_DAYS:0});
+    const items=heldList.filter(b=>sel.has(b.id)).map(b=>({icon:b.e,color:TC[b.tier].bd,n:1,pp:BADGE_TRADE_PP[b.tier]}));
+    setSel(new Set());
+    onShow({items,pp:total,before,after:before+total,freezeUntil:freezes?_addDaysStr(today,GEM_FREEZE_DAYS):null,label:"Cashing in the badges…"});
+  };
+  return <div data-testid="btrade-panel" style={{marginTop:16}}>
+    <button onClick={onBack} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:13,padding:0,marginBottom:12}}>‹ Back to badges</button>
+    <div style={{fontSize:16,fontWeight:800,color:C.text,marginBottom:4}}>💱 Trade badges for Power Points</div>
+    <div style={{fontSize:12,color:C.muted,marginBottom:12,lineHeight:1.5}}>Gold {BADGE_TRADE_PP.gold} · Silver {BADGE_TRADE_PP.silver} · Bronze {BADGE_TRADE_PP.bronze} PP. Traded badges can't be earned again. They stay in "Earned" with a traded stamp. Level badges can't be traded. Same-day undo.</div>
+    {fz&&<div style={{fontSize:12,padding:"8px 12px",borderRadius:10,background:"var(--t-blue)",color:"var(--ink-blue)",marginBottom:12}}>❄️ {fz.text}.</div>}
+    {heldList.length===0&&<div style={{fontSize:13,color:C.muted,padding:"16px 0"}}>No achievement badges left to trade.</div>}
+    {byTier.filter(x=>x.list.length).map(({t,list})=>{ const tc=TC[t]; const allOn=list.every(b=>sel.has(b.id));
+      return <div key={t} style={{marginBottom:12}}>
+        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:6}}>
+          <span style={{fontSize:11,fontWeight:800,color:tc.tx,textTransform:"uppercase",letterSpacing:0.5}}>{t} · {list.length} × {BADGE_TRADE_PP[t]} PP</span>
+          <button data-testid={"btrade-tier-"+t} onClick={()=>setTier(list,!allOn)} style={{marginLeft:"auto",padding:"3px 10px",borderRadius:8,border:`1.5px solid ${tc.bd}`,background:"none",color:tc.tx,fontSize:11,fontWeight:700,cursor:"pointer"}}>{allOn?"None":"All "+t}</button>
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6}}>
+          {list.map(b=>{ const on=sel.has(b.id);
+            return <button key={b.id} data-testid={"btrade-b-"+b.id} onClick={()=>toggle(b.id)} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 10px",borderRadius:10,textAlign:"left",cursor:"pointer",
+              background:on?tc.bg:C.bg,border:`1.5px solid ${on?tc.bd:C.border}`,boxShadow:on?`0 0 0 2px ${tc.gl}`:"none"}}>
+              <span style={{fontSize:20}}>{b.e}</span>
+              <span style={{flex:1,minWidth:0,fontSize:12,fontWeight:700,color:on?tc.tx:C.text,lineHeight:1.25}}>{b.label}</span>
+              <span style={{fontSize:14}}>{on?"✅":"⬜"}</span>
+            </button>; })}
+        </div>
+      </div>; })}
+    {heldList.length>0&&<div style={{display:"flex",gap:8}}>
+      <button data-testid="btrade-all" onClick={()=>setSel(new Set(heldList.map(b=>b.id)))} style={{flex:1,padding:"8px 0",borderRadius:10,border:`1.5px solid ${C.border}`,background:C.surface,color:C.text,fontWeight:700,fontSize:12,cursor:"pointer"}}>Select everything ({_fmtPP(allPP)} PP)</button>
+      <button disabled={!sel.size} onClick={()=>setSel(new Set())} style={{padding:"8px 14px",borderRadius:10,border:`1.5px solid ${C.border}`,background:C.surface,color:C.muted,fontWeight:700,fontSize:12,cursor:"pointer",opacity:sel.size?1:.5}}>Clear</button>
+    </div>}
+    {total>0&&freezes&&<div data-testid="btrade-freeze-warn" style={{fontSize:12,padding:"10px 12px",borderRadius:10,background:"var(--t-blue)",color:"var(--ink-blue)",marginTop:12,lineHeight:1.5}}>
+      ❄️ <b>This restarts {member.name}'s {GEM_FREEZE_DAYS}-day Gem Vault freeze.</b> No new gems from {_niceDay(_addDaysStr(today,1))} to {_niceDay(_addDaysStr(today,GEM_FREEZE_DAYS))}.</div>}
+    {pact&&<div data-testid="btrade-pact-warn" style={{fontSize:12,padding:"10px 12px",borderRadius:10,background:"var(--t-red)",color:"var(--ink-red)",marginTop:12,lineHeight:1.5}}>
+      🚨 <b>This breaks the Power Points Pact.</b> It puts you {_fmtPP(pact.ahead)} PP ahead of {son.name}.</div>}
+    {heldList.length>0&&<button data-testid="btrade-go" disabled={!total} onClick={doTrade} style={{width:"100%",marginTop:12,padding:"13px 0",borderRadius:12,border:"none",cursor:total?"pointer":"default",
+      background:total?"linear-gradient(135deg,#F9A825,#FF7043)":C.border,color:total?"#2B1A00":C.muted,fontWeight:900,fontSize:15}}>
+      {total?`Trade ${sel.size} badge${sel.size===1?"":"s"} for +${_fmtPP(total)} PP`:"Pick badges to trade"}</button>}
+    {trades.length>0&&<div style={{marginTop:20}}>
+      <div style={{fontSize:10,fontWeight:700,color:C.muted,letterSpacing:0.5,marginBottom:8}}>TRADE HISTORY</div>
+      {trades.map(t=><div key={t.id} data-testid="btrade-hist" style={{display:"flex",alignItems:"center",gap:8,padding:"8px 0",borderBottom:`1px solid ${C.border}`,fontSize:12,color:C.text}}>
+        <div style={{flex:1,minWidth:0}}>
+          <div><b>+{_fmtPP(t.pp)} PP</b> <span style={{color:C.muted}}>· {_niceDay(t.day)} · {t.badges.length} badge{t.badges.length===1?"":"s"}{t.freeze?` · ❄️ ${t.freeze}-day freeze`:""}</span></div>
+          <div style={{color:C.muted,marginTop:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.badges.map(id=>(all.find(b=>b.id===id)||{e:"🏅"}).e).join(" ")}</div>
+        </div>
+        {t.day===today&&<button data-testid="btrade-undo" onClick={()=>onBadgeTrade(member.id,t.id,null)} style={{padding:"5px 10px",borderRadius:8,border:`1.5px solid ${C.border}`,background:"none",color:C.text,fontSize:11,fontWeight:700,cursor:"pointer"}}>Undo</button>}
+      </div>)}
+    </div>}
+  </div>;
+}
+
+function BadgeDrawerImpl({member, allEarned, acts, logs, allMembers, onBadgeTrade, onClose}){
   const personalBadges = getMemberBadges(member);
   const earnedList     = personalBadges.filter(b=>allEarned.has(b.id));
+  const tradedIds      = tradedBadgeIds(logs, member.id);
+  const heldList       = earnedList.filter(b=>!tradedIds.has(b.id));
+  const tradedCount    = earnedList.length - heldList.length;
+  const [bview, setBview] = useState("main");
+  const [bshow, setBshow] = useState(null);
   const lockedList     = personalBadges.filter(b=>!allEarned.has(b.id));
 
   // Level badges — use PP total to determine earned/locked (same as PowerPointsPanel)
@@ -3688,10 +3765,15 @@ function BadgeDrawerImpl({member, allEarned, acts, logs, onClose}){
             background:C.done,borderRadius:99,transition:"width 0.6s"}}/>
         </div>
         <div style={{fontSize:10,color:C.muted,marginTop:4,textAlign:"right"}}>
+          {tradedCount>0&&<span data-testid="badges-traded" style={{float:"left"}}>💱 {tradedCount} traded · {heldList.length} achievement badges left</span>}
           {Math.round((totalEarned/totalBadges)*100)}% complete
         </div>
+        {onBadgeTrade&&bview==="main"&&<button data-testid="open-btrade" onClick={()=>setBview("trade")} style={{marginTop:10,width:"100%",padding:"10px 0",borderRadius:10,border:"none",cursor:"pointer",
+          background:"linear-gradient(135deg,#F9A825,#FF7043)",color:"#2B1A00",fontWeight:900,fontSize:14}}>💱 Trade badges for PP</button>}
       </div>
       <div style={{flex:1,overflowY:"auto",padding:"0 24px 24px"}}>
+        {bview==="trade"&&<BadgeTradePanel member={member} logs={logs} allMembers={allMembers} heldList={heldList} onBadgeTrade={onBadgeTrade} onBack={()=>setBview("main")} onShow={setBshow}/>}
+        {bview==="main"&&<>
         {nextUp.length>0&&<div style={{marginTop:20}}>
           <div style={{fontSize:12,fontWeight:700,color:C.muted,letterSpacing:0.5,marginBottom:12}}>🔜 COMING UP NEXT</div>
           <div style={{display:"flex",flexDirection:"column",gap:8}}>
@@ -3721,10 +3803,11 @@ function BadgeDrawerImpl({member, allEarned, acts, logs, onClose}){
           <div style={{fontSize:12,fontWeight:700,color:C.muted,letterSpacing:0.5,marginBottom:12}}>🏆 EARNED ({totalEarned})</div>
           {/* All earned badges in one unified 2-col grid — activity badges first, then level badges */}
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
-            {[...earnedList].sort((a,b)=>tierOrder[b.tier]-tierOrder[a.tier]).map(b=>{
-              const tc=TC[b.tier];
-              return <div key={b.id} style={{background:tc.bg,border:`1.5px solid ${tc.bd}`,borderRadius:12,padding:"12px 14px",
-                display:"flex",alignItems:"center",gap:10}}>
+            {[...earnedList].sort((a,b)=>(tradedIds.has(a.id)-tradedIds.has(b.id))||(tierOrder[b.tier]-tierOrder[a.tier])).map(b=>{
+              const tc=TC[b.tier]; const tr=tradedIds.has(b.id);
+              return <div key={b.id} data-testid={tr?"badge-traded":"badge-held"} style={{background:tc.bg,border:`1.5px solid ${tc.bd}`,borderRadius:12,padding:"12px 14px",
+                display:"flex",alignItems:"center",gap:10,position:"relative",...(tr?{opacity:0.5,filter:"grayscale(0.85)"}:{})}}>
+                {tr&&<span style={{position:"absolute",top:6,right:6,fontSize:9,fontWeight:900,letterSpacing:0.5,color:"#fff",background:"#E65100",borderRadius:6,padding:"2px 6px",transform:"rotate(4deg)"}}>💱 TRADED</span>}
                 <span style={{fontSize:24,flexShrink:0}}>{b.e}</span>
                 <div style={{minWidth:0}}>
                   <div style={{fontSize:11,fontWeight:700,color:tc.tx,textTransform:"uppercase",letterSpacing:0.3,opacity:0.6}}>{b.tier}</div>
@@ -3779,8 +3862,10 @@ function BadgeDrawerImpl({member, allEarned, acts, logs, onClose}){
             </div>
           </div>;
         })()}
+        </>}
       </div>
     </div>
+    {bshow&&<GemTradeShow {...bshow} member={member} onDone={()=>setBshow(null)}/>}
   </>;
 }
 
@@ -3889,7 +3974,7 @@ function LevelNameBar({member, onPatchMember}){
         {confirm==="reset"?"Tap again to restore names":"↺ Original names"}</button>}
       {customIcons>0&&<button data-testid="lvicon-reset" onClick={two("resetIcons",()=>{ onPatchMember(member.id,{levelIcons:{}}); setConfirm(null); })} style={{padding:"5px 10px",borderRadius:8,border:`1.5px solid ${confirm==="resetIcons"?"#C62828":C.border}`,background:C.surface,color:confirm==="resetIcons"?"#C62828":C.muted,fontWeight:700,fontSize:11,cursor:"pointer"}}>
         {confirm==="resetIcons"?"Tap again to restore icons":"↺ Original icons"}</button>}
-      <span style={{fontSize:11,color:C.muted,marginLeft:"auto"}}>{custom||customIcons?[custom&&`${custom} renamed`,customIcons&&`${customIcons} new icons`].filter(Boolean).join(" · "):"Tap ✏️ to rename · tap an icon to change it"}</span>
+      <span style={{fontSize:11,color:C.muted,marginLeft:"auto"}}>{custom||customIcons?[custom&&`${custom} renamed`,customIcons&&`${customIcons} new icons`,"✏️ name · 🎨 icon"].filter(Boolean).join(" · "):"✏️ renames a level · 🎨 changes its icon"}</span>
     </div>
   </div>;
 }
@@ -4038,7 +4123,8 @@ function LevelsList({total, level, nextLevel, completeLevelDates, member, onPatc
                   {l.pp.toLocaleString()} PP
                   {isEarned&&dateLabel&&<span style={{display:"block"}}>{dateLabel}</span>}
                 </span>
-                {onPatchMember&&member&&!isEd&&<button data-testid={"lvedit-"+l.level} title="Rename this level" onClick={()=>setEditing({level:l.level,kind:"name"})} style={{background:"none",border:"none",cursor:"pointer",fontSize:12,padding:"2px 4px",opacity:0.75}}>✏️</button>}
+                {onPatchMember&&member&&!isEd&&<button data-testid={"lviconedit-"+l.level} title="Change this level's icon" aria-label="Change icon" onClick={()=>setEditing({level:l.level,kind:"icon"})} style={{background:"none",border:"none",cursor:"pointer",fontSize:12,padding:"2px 4px",opacity:0.75}}>🎨</button>}
+                {onPatchMember&&member&&!isEd&&<button data-testid={"lvedit-"+l.level} title="Rename this level" aria-label="Rename" onClick={()=>setEditing({level:l.level,kind:"name"})} style={{background:"none",border:"none",cursor:"pointer",fontSize:12,padding:"2px 4px",opacity:0.75}}>✏️</button>}
               </div>
               {isEd&&editing.kind==="name"&&<LevelNameEditor member={member} l={l} onPatchMember={onPatchMember} onDone={()=>setEditing(null)}/>}
               {isEd&&editing.kind==="icon"&&<LevelIconEditor member={member} l={l} onPatchMember={onPatchMember} onDone={()=>setEditing(null)}/>}
@@ -4146,7 +4232,7 @@ function PowerPointsPanel({member, logs, onClose, onPatchMember, view="main", vi
     below:{icon:"📉",label:"Below"}, shielded:{icon:"🛡️",label:"Shielded"}, skipped:{icon:"❌",label:"Skipped"},
     mystery:{icon:"🎁",label:"Mystery"}, egg:{icon:"🥚",label:"Egg"},
     gk:{icon:"🧠",label:"GK Quiz"}, gkWeekend:{icon:"🏆",label:"Weekly Review"},
-    bravery:{icon:"🦁",label:"Bravery"}, gemTrade:{icon:"💱",label:"Gem trade"}, extraSession:{icon:"➕",label:"Extra Session"}, distance:{icon:"🏃",label:"Distance Bonus"},
+    bravery:{icon:"🦁",label:"Bravery"}, gemTrade:{icon:"💱",label:"Trade"}, extraSession:{icon:"➕",label:"Extra Session"}, distance:{icon:"🏃",label:"Distance Bonus"},
   };
 
   return <div ref={panelRef} style={{background:C.surface,border:`1.5px solid ${C.border}`,borderRadius:16,
@@ -4232,7 +4318,7 @@ function PowerPointsPanel({member, logs, onClose, onPatchMember, view="main", vi
             {label:"🧠 GK Learning",val:breakdown.gkBonus,show:breakdown.gkBonus>0},
             {label:"🦁 Bravery",val:breakdown.braveryBonus,show:breakdown.braveryBonus>0},
             {label:"🏅 Olympiad",val:breakdown.olympiadBonus,show:breakdown.olympiadBonus>0},
-            {label:"💱 Gem trades",val:breakdown.gemTradeBonus,show:breakdown.gemTradeBonus>0},
+            {label:"💱 Gem & badge trades",val:breakdown.gemTradeBonus,show:breakdown.gemTradeBonus>0},
             {label:"➕ Extra sessions",val:breakdown.extraSessionBonus,show:breakdown.extraSessionBonus>0},
             {label:"🏃 Distance bonus",val:breakdown.distanceBonus,show:breakdown.distanceBonus>0},
             {label:"Starting bonus",val:100,show:true},
@@ -4932,8 +5018,21 @@ function getGemTrades(logs, mid){
   return Object.entries(raw).filter(([,t])=>t&&t.day&&t.gems).map(([id,t])=>({id,...t}))
     .sort((a,b)=>String(a.at||a.day).localeCompare(String(b.at||b.day)));
 }
+// Badge trades: logs[mid].badgeTrades = {tradeId: {day, at, badges:[badgeId], pp, freeze}}; undone → null
+const BADGE_TRADE_PP={gold:1000,silver:900,bronze:800};
+function getBadgeTrades(logs, mid){
+  const raw=(logs&&logs[mid]&&logs[mid].badgeTrades)||{};
+  return Object.entries(raw).filter(([,t])=>t&&t.day&&Array.isArray(t.badges)).map(([id,t])=>({id,...t}))
+    .sort((a,b)=>String(a.at||a.day).localeCompare(String(b.at||b.day)));
+}
+function tradedBadgeIds(logs, mid){
+  const s=new Set(), today=todayStr();
+  for(const t of getBadgeTrades(logs,mid)) if(t.day<=today) for(const id of t.badges) s.add(id);
+  return s;
+}
+// Gem and badge trades with freeze>0 both freeze the Gem Vault
 function gemFreezeWindows(logs, mid){
-  return getGemTrades(logs,mid).filter(t=>t.freeze>0).map(t=>[_addDaysStr(t.day,1),_addDaysStr(t.day,t.freeze)]);
+  return [...getGemTrades(logs,mid), ...getBadgeTrades(logs,mid)].filter(t=>t.freeze>0).map(t=>[_addDaysStr(t.day,1),_addDaysStr(t.day,t.freeze)]);
 }
 function gemFreezeUntil(logs, mid, today){ // last frozen day still ahead (or today), else null
   let end=null; for(const [a,b] of gemFreezeWindows(logs,mid)) if(b>=today && (!end||b>end)) end=b;
@@ -5381,7 +5480,7 @@ const _niceDay=ds=>ds?new Date(ds+"T12:00:00").toLocaleDateString("en-GB",{day:"
 
 // Full-screen show: the traded gems pop in around the screen, fly into the PP orb one by one, the counter rolls up,
 // then a burst. Tap anywhere after the burst to close.
-function GemTradeShow({items,pp,member,before,after,freezeUntil,onDone}){
+function GemTradeShow({items,pp,member,before,after,freezeUntil,onDone,label}){
   const reduce=useMemo(()=>{ try{ return window.matchMedia("(prefers-reduced-motion: reduce)").matches; }catch{ return false; } },[]);
   const[shown,setShown]=useState(0); const target=useRef(0); const shownRef=useRef(0);
   const[phase,setPhase]=useState("gather"); // gather → fly → burst
@@ -5460,7 +5559,7 @@ function GemTradeShow({items,pp,member,before,after,freezeUntil,onDone}){
         <div style={{fontSize:13,fontWeight:800,letterSpacing:".12em"}}>POINTS</div>
       </div>
       <div style={{minHeight:120,color:"#fff"}}>
-        {!burst&&<div style={{fontSize:15,opacity:.75}}>{phase==="gather"?"Melting down the gems…":"Converting to Power Points…"}</div>}
+        {!burst&&<div style={{fontSize:15,opacity:.75}}>{phase==="gather"?(label||"Melting down the gems…"):"Converting to Power Points…"}</div>}
         {burst&&<div style={{animation:reduce?"none":"gtRise .5s ease-out both"}}>
           <div style={{fontSize:"clamp(22px,5vw,30px)",fontWeight:900}}>Trade complete! 🎉</div>
           <div style={{fontSize:15,opacity:.85,marginTop:4}}>{member.name}: {_fmtPP(before)} → <b>{_fmtPP(after)} PP</b></div>
@@ -5875,7 +5974,7 @@ function CountUp({value}){
   },[value]);
   return <>{shown.toLocaleString()}</>;
 }
-function MemberCard({member,logs,allMembers,onLogAll,onEggChange,onEdit,onNewBadge,year,month,theme,onOpenPP,onGrowthSave,onGkSave,onGkUpdate,onGkDelete,onBraverySave,onBraveryDelete,onBraveryUpdate,onIllnessSave,onIllnessDelete,onOlympiadSave,onOlympiadDelete,onOlympiadUpdate,onGoldenGoalSave,onGoldenGoalDelete,onGemTrade,onDeleteEntry,onWrapped}){
+function MemberCard({member,logs,allMembers,onLogAll,onEggChange,onEdit,onNewBadge,year,month,theme,onOpenPP,onGrowthSave,onGkSave,onGkUpdate,onGkDelete,onBraverySave,onBraveryDelete,onBraveryUpdate,onIllnessSave,onIllnessDelete,onOlympiadSave,onOlympiadDelete,onOlympiadUpdate,onGoldenGoalSave,onGoldenGoalDelete,onGemTrade,onBadgeTrade,onDeleteEntry,onWrapped}){
   const today=todayStr();
   const[showCal,setShowCal]=useState(true);
   const[showBadges,setShowBadges]=useState(false);
@@ -6129,7 +6228,7 @@ function MemberCard({member,logs,allMembers,onLogAll,onEggChange,onEdit,onNewBad
     </div>}
 
     </div>
-    {showBadges&&<BadgeDrawer member={member} allEarned={allEarned} acts={acts} logs={logs} onClose={()=>setShowBadges(false)}/>}
+    {showBadges&&<BadgeDrawer member={member} allEarned={allEarned} acts={acts} logs={logs} allMembers={allMembers} onBadgeTrade={onBadgeTrade} onClose={()=>setShowBadges(false)}/>}
     {showGoldenGoal&&<GoldenGoalDrawer member={member} logs={logs}
       onSave={onGoldenGoalSave} onDelete={onGoldenGoalDelete} onClose={()=>setShowGoldenGoal(false)}/>}
     {showStats&&<AllTimeStats member={member} logs={logs} onClose={()=>setShowStats(false)}/>}
@@ -10392,41 +10491,205 @@ function cuPlan(chaser,target,logs,opts){
 const _cuN=n=>Math.round(n||0).toLocaleString("en-US");
 const _cuDate=ds=>new Date(ds+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
 const _cuWhen=d=>d==null?null:d>730?"more than 2 years":d<14?`~${d} day${d===1?"":"s"}`:d<120?`~${Math.ceil(d/7)} weeks`:`~${Math.round(d/30)} months`;
+// ── Catch-up Simulator: what it takes for whoever is behind. Power Points only. Read-only. ──
+// Model: the chaser's real pace (last 28 days) plus the modelled difference between a plan and their current
+// routine, both scored with the app's rules (tiers, extra sessions, PBs, streak multiplier, mystery days, eggs),
+// plus gem trade value when they trade new gems monthly. The target keeps their real pace × a scenario factor.
+const CU_MYST = 8/7; // one mystery (2×) day a week, on average
+function cuRoutine(member, logs, res){
+  const today=todayStr(), acts=member.activities||[], eg=getEggLogs(logs,member.id);
+  let done=0, above=0, extra=0, active=0, eggs=0, pbs=0;
+  for(let i=28;i>=1;i--){
+    const d=_addDaysStr(today,-i); let any=false;
+    for(const a of acts){
+      const l=getActivityLogs(logs,member.id,a.id)[d];
+      if(l&&l.status!=="skipped"&&l.status!=="shielded"&&l.value>0){
+        any=true; done++;
+        if(l.value>(l.target??a.target)) above++;
+        if(l.sessions&&l.sessions.length>1) extra+=l.sessions.length-1;
+      }
+    }
+    if(any) active++;
+    eggs+=eg[d]||0;
+    pbs+=((res.dailyTags||{})[d]||[]).filter(t=>t==="pb").length;
+  }
+  const r1=x=>Math.round(x*10)/10;
+  return {acts:active?r1(done/active):0, aboveShare:done?Math.round(above/done*100)/100:0, sessions:active?r1(extra/active):0,
+    pbs:r1(pbs/4), eggs:r1(eggs/28), misses:r1((28-active)/28*30), trade:false};
+}
+function cuGemDaily(p){
+  const tot=p.acts+p.sessions; let v=(tot>=3?1:tot>=2?0.35:0)*GEM_TRADE_PP.emerald;
+  v+=GEM_TRADE_PP.gold/7*Math.max(0,1-p.misses*7/30);
+  if(p.misses<=0) v+=GEM_TRADE_PP.platinum/30+GEM_TRADE_PP.diamond/30;
+  v+=GEM_TRADE_PP.sapphire/7*Math.pow(p.aboveShare,7);
+  v+=(GEM_TRADE_PP.silver+0.15*GEM_TRADE_PP.ruby)*p.pbs/7;
+  return v;
+}
+function cuSim(member, p, days, startStreak){
+  const acts=member.activities||[], avgM=acts.length?acts.reduce((s,a)=>s+(a.ppMultiplier??1),0)/acts.length:1;
+  const stack=!!member.stackPoints, out=new Float64Array(days);
+  const every=p.misses>0?30/p.misses:Infinity; let acc=0, streak=startStreak;
+  const tier=100+100*p.aboveShare, nActs=stack?p.acts:Math.min(1,p.acts);
+  const dayBase=(nActs*tier + Math.min(p.pbs/7,Math.max(nActs,0))*(300-tier) + p.sessions*tier)*avgM;
+  const gem=p.trade?cuGemDaily(p):0;
+  for(let i=0;i<days;i++){
+    acc+=1; let miss=false; if(acc>=every){ miss=true; acc-=every; }
+    if(miss||p.acts<=0){ out[i]=(streak>=7?-100:0)+p.eggs*EGG_PP*CU_MYST+gem*0; streak=0; continue; }
+    streak++;
+    out[i]=dayBase*getStreakMultiplier(streak)*CU_MYST + p.eggs*EGG_PP*CU_MYST + gem;
+  }
+  return out;
+}
+// What the member could cash in today: gems and achievement badges still held, at the trade rates
+function cuHeldValue(member, logs, members){
+  let g=0; try{ const h=computeGemHeld(member,logs); for(const [id,n] of Object.entries(h)) g+=(GEM_TRADE_PP[id]||0)*n; }catch{}
+  let b=0; try{
+    const acts=member.activities||[], fs=computeFamStats(members,logs);
+    const ov=(member.alternating&&acts.length>1)?computeMemberLevelStats(member,logs):{};
+    const earned=new Set(acts.flatMap(a=>earnedBadges(getActivityLogs(logs,member.id,a.id),a.target,a.unit,{...fs,...ov})));
+    const traded=tradedBadgeIds(logs,member.id);
+    for(const x of getMemberBadges(member)) if(earned.has(x.id)&&!traded.has(x.id)) b+=BADGE_TRADE_PP[x.tier]||0;
+  }catch{}
+  return {gems:g,badges:b,total:g+b};
+}
+const CU_TFACT=[[1,"Keeps pace"],[0.85,"Eases off 15%"],[0.7,"Slows 30%"],[1.15,"Pushes 15% harder"]];
+const CU_DEADLINES=[[30,"1 month"],[90,"3 months"],[180,"6 months"],[365,"1 year"]];
+
 function CatchUpPlanner({members,logs}){
   const ms=members.filter(m=>(m.activities||[]).length);
   const saved=(()=>{ try{ return JSON.parse(localStorage.getItem("ff_cu")||"{}")||{}; }catch{ return {}; } })();
   const[open,setOpen]=useState(!!saved.open);
-  const pickDefault=()=>{ const tot=ms.map(m=>{ let t=0; try{ t=computePowerPoints(m,logs).total; }catch{} return {m,t}; }).sort((a,b)=>a.t-b.t);
-    return {c:tot[0]&&tot[0].m.id,t:tot[1]&&tot[1].m.id}; };
+  const tot=id=>{ try{ return computePowerPoints(ms.find(m=>m.id===id),logs).total; }catch{ return 0; } };
   const[cid,setCid]=useState(saved.c||null), [tid,setTid]=useState(saved.t||null);
-  const[sessions,setSessions]=useState(0),[eggs,setEggs]=useState(0),[pbs,setPbs]=useState(0),[actId,setActId]=useState(null);
   const[margin,setMargin]=useState(saved.margin||5000);
-  // keep the two picks valid and different (people can be deleted or added)
+  const[goal,setGoal]=useState(saved.goal||"auto");      // auto | pact | level | half
+  const[dl,setDl]=useState(saved.dl||90);                 // deadline days
+  const[tf,setTf]=useState(1), [tLump,setTLump]=useState(false), [cLump,setCLump]=useState(false);
+  const[plan,setPlan]=useState(null), [planFor,setPlanFor]=useState(null);
   const valid=id=>ms.some(m=>m.id===id);
   let C=valid(cid)?cid:null, T=valid(tid)&&tid!==C?tid:null;
-  if(!C||!T){ const d=pickDefault(); if(!C) C=d.c!==T?d.c:d.t; if(!T||T===C) T=[d.t,d.c,...ms.map(m=>m.id)].find(x=>x&&x!==C); }
-  useEffect(()=>{ try{ localStorage.setItem("ff_cu",JSON.stringify({open,c:C,t:T,margin})); }catch{} },[open,C,T,margin]);
+  if(!C||!T){ const s=ms.map(m=>({id:m.id,t:tot(m.id)})).sort((a,b)=>a.t-b.t); if(!C) C=[s[0]&&s[0].id,s[1]&&s[1].id].find(x=>x&&x!==T); if(!T||T===C) T=[...s].reverse().map(x=>x.id).find(x=>x!==C); }
+  useEffect(()=>{ try{ localStorage.setItem("ff_cu",JSON.stringify({open,c:C,t:T,margin,goal,dl})); }catch{} },[open,C,T,margin,goal,dl]);
   const chaser=ms.find(m=>m.id===C), target=ms.find(m=>m.id===T);
-  const plan=useMemo(()=>open&&chaser&&target?cuPlan(chaser,target,logs,{sessions,eggs,pbs,actId}):null,[open,chaser,target,logs,sessions,eggs,pbs,actId]);
   const {son,dad}=agreeParties(members);
   const pact=!!(son&&dad&&chaser&&target&&chaser.id===dad.id&&target.id===son.id);
+  const base=useMemo(()=>{
+    if(!open||!chaser||!target) return null;
+    const cu=cuPlan(chaser,target,logs,{sessions:0,eggs:0,pbs:0,actId:null});
+    const res=computePowerPoints(chaser,logs);
+    const routine=cuRoutine(chaser,logs,res);
+    return {cu, routine, streak:memberStreakCount(chaser,logs), held:{c:cuHeldValue(chaser,logs,members), t:cuHeldValue(target,logs,members)}, nActs:(chaser.activities||[]).length};
+  },[open,chaser,target,logs,members]);
+  // plan starts as the chaser's current routine; reset when the chaser changes
+  useEffect(()=>{ if(base&&planFor!==C){ setPlan({...base.routine}); setPlanFor(C); } },[base,C]);
+  const H=730;
+  const sim=useMemo(()=>{
+    if(!base||!plan) return null;
+    const {cu,routine,streak,held}=base;
+    const cur=cuSim(chaser,routine,H,streak);
+    const effGoal=goal==="auto"?(pact?"pact":"level"):goal;
+    const goalGap=effGoal==="pact"?margin:effGoal==="half"?Math.max(0,cu.gap/2):0;
+    const lC=cLump?held.c.total:0, lT=tLump?held.t.total:0;
+    const paceT=cu.paceT*tf;
+    const project=p=>{ const s=cuSim(chaser,p,H,streak); const C0=cu.totals.c+lC, T0=cu.totals.t+lT; const c=new Float64Array(H), t=new Float64Array(H); let a=C0,b=T0;
+      for(let i=0;i<H;i++){ a+=cu.paceC+s[i]-cur[i]; b+=paceT; c[i]=a; t[i]=b; } return {c,t,avg:cu.paceC+(s.reduce((x,y)=>x+y,0)-cur.reduce((x,y)=>x+y,0))/H}; };
+    const hit=(pr,gg)=>{ for(let i=0;i<H;i++) if(pr.c[i]>=pr.t[i]-gg) return i+1; return null; };
+    const startGap=cu.totals.t+lT-(cu.totals.c+lC);
+    const now=project(routine), mine=project(plan);
+    const dNow=startGap<=goalGap?0:hit(now,goalGap), dPlan=startGap<=goalGap?0:hit(mine,goalGap);
+    // presets
+    const all=base.nActs, cap=(x,lo)=>Math.max(lo,x), E=chaser.eggMeter?1:0;
+    const presets=[
+      {id:"steady",icon:"🟢",label:"Steady",desc:E?"Your routine + 1 egg a day":"Your routine + 1 extra session a day",p:E?{...routine,eggs:routine.eggs+1}:{...routine,sessions:routine.sessions+1}},
+      {id:"push",icon:"🟠",label:"Push",desc:"Every activity, beat target, 3 extra sessions, no misses, +1 egg",p:{...routine,acts:all,aboveShare:1,sessions:cap(routine.sessions,3),misses:0,eggs:routine.eggs+E}},
+      {id:"beast",icon:"🔴",label:"Beast",desc:"Push + 4 PBs a week, +2 eggs, trade new gems monthly",p:{...routine,acts:all,aboveShare:1,sessions:cap(routine.sessions,3),misses:0,eggs:routine.eggs+2*E,pbs:cap(routine.pbs,4),trade:true}},
+    ].map(x=>{ const pr=project(x.p); return {...x,days:startGap<=goalGap?0:hit(pr,goalGap),avg:pr.avg}; });
+    // ranked single changes
+    const singles=[
+      ["egg1","🥚 1 more egg a day",{eggs:routine.eggs+1}],
+      ["egg2","🥚🥚 2 more eggs a day",{eggs:routine.eggs+2}],
+      ["sess","➕ 1 extra session a day",{sessions:routine.sessions+1}],
+      ["emer","🟢 3+ sessions daily, trade the Emeralds",{sessions:Math.max(routine.sessions,3-Math.min(routine.acts,3)),trade:true}],
+      ["beat","🎯 Beat target every time",{aboveShare:1}],
+      ["all","✅ Do every activity, every day",{acts:all,misses:0}],
+      ["miss","🔥 Never miss a day",{misses:0}],
+      ["pb","🏅 1 more PB a week",{pbs:routine.pbs+1}],
+      ["gems","💱 Trade new gems monthly",{trade:true}],
+    ].filter(([id])=>!(id==="emer"&&routine.acts+routine.sessions>=3)).map(([id,label,ch])=>{ const p={...routine,...ch}; const pr=project(p); const d=startGap<=goalGap?0:hit(pr,goalGap);
+      return {id,label,gain:pr.avg-now.avg,days:d,saved:dNow&&d?dNow-d:null}; })
+      .filter(x=>x.gain>1&&(E||!x.id.startsWith("egg"))).sort((a,b)=>b.gain-a.gain);
+    return {now,mine,dNow,dPlan,goalGap,effGoal,startGap,presets,singles,paceT,lC,lT};
+  },[base,plan,goal,margin,dl,tf,tLump,cLump,pact]);
+  // the deadline recipe searches thousands of plans, so it only reruns when the goal or scenario changes
+  const recipe=useMemo(()=>{
+    if(!base) return null;
+    const {cu,routine,streak,held}=base;
+    const effGoal=goal==="auto"?(pact?"pact":"level"):goal;
+    const goalGap=effGoal==="pact"?margin:effGoal==="half"?Math.max(0,cu.gap/2):0;
+    const lC=cLump?held.c.total:0, lT=tLump?held.t.total:0, paceT=cu.paceT*tf;
+    const startGap=cu.totals.t+lT-(cu.totals.c+lC);
+    const all=base.nActs, E=chaser.eggMeter?1:0;
+    const cur=cuSim(chaser,routine,H,streak);
+    // recipe for the deadline: cheapest combination of changes that gets there
+    let recipe=null;
+    if(startGap>goalGap){
+      const D=Math.min(dl,H); const curSum=cur.slice(0,D).reduce((x,y)=>x+y,0);
+      const need=(startGap-goalGap)+paceT*D-cu.paceC*D; // extra PP needed over D days beyond current routine
+      let best=null;
+      const opts=(cur,arr)=>[...new Set(arr.map(v=>Math.round(v*10)/10))];
+      for(const ab of opts(0,[routine.aboveShare,1])) for(const ac of opts(0,[routine.acts,all])) for(const ms2 of opts(0,[routine.misses,0]))
+      for(let s=0;s<=6;s++) for(let e=0;e<=3*E;e++) for(let pb=0;pb<=5;pb++) for(const tr of [false,true]){
+        const p={acts:ac,aboveShare:ab,sessions:routine.sessions+s,eggs:routine.eggs+e,pbs:routine.pbs+pb,misses:ms2,trade:tr};
+        const ss=cuSim(chaser,p,D,streak); let sum=0; for(let i=0;i<D;i++) sum+=ss[i];
+        const extra=sum-curSum; if(extra<need) continue;
+        const effort=(ab!==routine.aboveShare?2:0)+(ac!==routine.acts?Math.max(0.5,ac-routine.acts):0)+(ms2!==routine.misses?1.5:0)+s*1.5+(e<=1?e:1+(e-1)*2.5)+pb*1.2+(tr?0.4:0);
+        if(!best||effort<best.effort-1e-9||(Math.abs(effort-best.effort)<1e-9&&extra>best.extra)) best={p,effort,extra,s,e,pb};
+      }
+      recipe={D,needDay:Math.max(0,need/D),best};
+    }
+    return recipe;
+  },[base,goal,margin,dl,tf,tLump,cLump,pact]);
   const box={background:"var(--bg2,var(--card))",border:"1px solid var(--line)",borderRadius:12,padding:"12px 14px"};
-  const head={fontSize:11,fontWeight:800,letterSpacing:".06em",color:"var(--muted)",margin:"14px 0 6px"};
+  const head={fontSize:11,fontWeight:800,letterSpacing:".06em",color:"var(--muted)",margin:"16px 0 6px"};
   const row={display:"flex",justifyContent:"space-between",gap:10,padding:"5px 0",fontSize:13,borderBottom:"1px solid var(--line)"};
   const sel={width:"100%",padding:"8px 10px",borderRadius:8,border:"1.5px solid var(--line)",fontSize:14,fontWeight:700,background:"var(--card)",color:"var(--text)"};
-  const step=(label,val,set,max,tid2,suffix)=><div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:"6px 0"}}>
-    <span style={{fontSize:13,fontWeight:600,minWidth:0}}>{label}</span>
-    <span style={{display:"flex",alignItems:"center",gap:6}}>
-      <button aria-label={"Less "+label} data-testid={tid2+"-minus"} onClick={()=>set(Math.max(0,val-1))} style={{width:30,height:30,borderRadius:8,border:"1px solid var(--line)",background:"var(--card)",color:"var(--text)",fontWeight:800,cursor:"pointer"}}>−</button>
-      <b data-testid={tid2} style={{minWidth:28,textAlign:"center",fontVariantNumeric:"tabular-nums"}}>{val}</b>
-      <button aria-label={"More "+label} data-testid={tid2+"-plus"} onClick={()=>set(Math.min(max,val+1))} style={{width:30,height:30,borderRadius:8,border:"1px solid var(--line)",background:"var(--card)",color:"var(--text)",fontWeight:800,cursor:"pointer"}}>+</button>
-      {suffix&&<span style={{fontSize:11,color:"var(--muted)",minWidth:70}}>{suffix}</span>}
-    </span></div>;
+  const chip=(on)=>({border:"1px solid var(--line)",borderRadius:999,padding:"5px 11px",fontSize:12,fontWeight:700,cursor:"pointer",background:on?"var(--accent)":"var(--card)",color:on?"var(--on-accent,#fff)":"var(--text)"});
   const good="#16A34A", bad="#DC2626";
+  const fmt1=x=>Number.isInteger(x)?String(x):x.toFixed(1);
+  const when=d=>d===0?"already there":d?`${_cuWhen(d)} (around ${_cuDate(_addDaysStr(todayStr(),d))})`:"not within 2 years";
+  const goalWord=g=>g==="pact"?`get within ${_cuN(margin)} PP (the Pact line)`:g==="half"?"close half the gap":"draw level";
+  const setP=(k,v)=>setPlan(p=>({...p,[k]:v}));
+  const stepper=(label,k,max,tidx,hint)=>{ const v=plan[k];
+    return <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:"6px 0",borderBottom:"1px solid var(--line)"}}>
+      <span style={{fontSize:13,fontWeight:600,minWidth:0}}>{label}{hint&&<span style={{display:"block",fontSize:11,color:"var(--muted)",fontWeight:500}}>{hint}</span>}</span>
+      <span style={{display:"flex",alignItems:"center",gap:6}}>
+        <button aria-label={"Less "+label} data-testid={tidx+"-minus"} onClick={()=>setP(k,Math.max(0,Math.round((v-1)*10)/10))} style={{width:30,height:30,borderRadius:8,border:"1px solid var(--line)",background:"var(--card)",color:"var(--text)",fontWeight:800,cursor:"pointer"}}>−</button>
+        <b data-testid={tidx} style={{minWidth:34,textAlign:"center",fontVariantNumeric:"tabular-nums"}}>{fmt1(v)}</b>
+        <button aria-label={"More "+label} data-testid={tidx+"-plus"} onClick={()=>setP(k,Math.min(max,Math.round((v+1)*10)/10))} style={{width:30,height:30,borderRadius:8,border:"1px solid var(--line)",background:"var(--card)",color:"var(--text)",fontWeight:800,cursor:"pointer"}}>+</button>
+      </span></div>; };
+  const Chart=({s})=>{
+    const W=640, Hh=170, P=8;
+    const end=Math.min(H, Math.max(60, Math.ceil(((s.dPlan||s.dNow||365))*1.25)));
+    const series=[s.mine.c,s.now.c,s.mine.t];
+    let lo=Infinity,hi=-Infinity; for(const a of series) for(let i=0;i<end;i++){ lo=Math.min(lo,a[i]); hi=Math.max(hi,a[i]); }
+    const pad=(hi-lo)*0.08||1; lo-=pad; hi+=pad;
+    const x=i=>P+(W-2*P)*i/(end-1), y=v=>Hh-P-(Hh-2*P)*(v-lo)/(hi-lo);
+    const path=(a,off=0)=>{ let d=""; const st=Math.max(1,Math.floor(end/160)); for(let i=0;i<end;i+=st) d+=(d?"L":"M")+x(i).toFixed(1)+" "+y(a[i]-off).toFixed(1); return d; };
+    const cross=s.dPlan&&s.dPlan<=end?s.dPlan-1:null;
+    const months=[]; for(let i=30;i<end;i+=Math.max(30,Math.round(end/6/30)*30)) months.push(i);
+    return <svg data-testid="cu-chart" viewBox={`0 0 ${W} ${Hh+18}`} style={{width:"100%",height:"auto",display:"block"}} role="img" aria-label="Projected Power Points">
+      {months.map(i=><g key={i}><line x1={x(i)} x2={x(i)} y1={P} y2={Hh-P} stroke="var(--line)" strokeDasharray="2 4"/><text x={x(i)} y={Hh+12} fontSize="10" fill="var(--muted)" textAnchor="middle">{new Date(_addDaysStr(todayStr(),i)+"T12:00:00").toLocaleDateString("en-GB",{month:"short"})}</text></g>)}
+      {s.goalGap>0&&<path d={path(s.mine.t,s.goalGap)} fill="none" stroke="#F59E0B" strokeWidth="1.5" strokeDasharray="6 4"/>}
+      <path d={path(s.mine.t)} fill="none" stroke="#7C3AED" strokeWidth="2.5"/>
+      <path d={path(s.now.c)} fill="none" stroke="var(--muted)" strokeWidth="2" strokeDasharray="4 4"/>
+      <path d={path(s.mine.c)} fill="none" stroke="#16A34A" strokeWidth="3"/>
+      {cross!=null&&<g><circle cx={x(cross)} cy={y(s.mine.c[cross])} r="6" fill="#16A34A" stroke="#fff" strokeWidth="2"/></g>}
+    </svg>;
+  };
   return <div data-testid="catchup" style={{background:"var(--card)",border:"1.5px solid var(--line)",borderRadius:16,overflow:"hidden"}}>
     <button onClick={()=>setOpen(o=>!o)} aria-expanded={open} data-testid="cu-toggle" style={{width:"100%",padding:"14px 20px",display:"flex",alignItems:"center",justifyContent:"space-between",background:"none",border:"none",cursor:"pointer",textAlign:"left",color:"var(--text)"}}>
-      <span><span style={{fontSize:11,fontWeight:800,color:"var(--muted)",letterSpacing:".06em",display:"block"}}>🎯 CATCH-UP PLANNER</span>
-        <span style={{fontSize:13,fontWeight:600}}>Who's behind, how fast it's closing, and what it would take</span></span>
+      <span><span style={{fontSize:11,fontWeight:800,color:"var(--muted)",letterSpacing:".06em",display:"block"}}>🎯 CATCH-UP SIMULATOR</span>
+        <span style={{fontSize:13,fontWeight:600}}>What it takes for whoever is behind: set a goal, try a plan, see when you get there</span></span>
       <span style={{color:"var(--muted)"}}>{open?"▾":"▸"}</span>
     </button>
     {open&&<div style={{padding:"0 20px 20px",borderTop:"1px solid var(--line)"}}>
@@ -10436,53 +10699,118 @@ function CatchUpPlanner({members,logs}){
         <button data-testid="cu-swap" aria-label="Swap" title="Swap" onClick={()=>{ setCid(T); setTid(C); }} style={{height:38,padding:"0 10px",borderRadius:8,border:"1px solid var(--line)",background:"var(--card)",color:"var(--text)",cursor:"pointer",fontWeight:800}}>⇄</button>
         <label style={{fontSize:11,fontWeight:800,color:"var(--muted)"}}>CHASING<select data-testid="cu-target" value={T||""} onChange={e=>{ const v=e.target.value; if(v===C) setCid(T); setTid(v); }} style={{...sel,marginTop:4}}>{ms.map(m=><option key={m.id} value={m.id}>{m.emoji||""} {m.name}</option>)}</select></label>
       </div>
-      {plan&&<>
+      {base&&plan&&sim&&(()=>{ const cu=base.cu, ch=chaser.name, tg=target.name;
+        return <>
         <div data-testid="cu-status" style={{...box,marginTop:14,fontSize:15,fontWeight:800}}>
-          {plan.gap>0?<>{chaser.name} is <span style={{color:pact?good:"var(--text)"}}>{_cuN(plan.gap)} PP</span> behind {target.name}.</>
-            :plan.gap<0?<>{chaser.name} is <span style={{color:pact?bad:good}}>{_cuN(-plan.gap)} PP ahead</span> of {target.name}.</>:<>{chaser.name} and {target.name} are level.</>}
-          <div style={{fontSize:12,fontWeight:600,color:"var(--muted)",marginTop:4}}>{chaser.name} {_cuN(plan.totals.c)} PP · {target.name} {_cuN(plan.totals.t)} PP</div>
+          {cu.gap>0?<>{ch} is <span style={{color:pact?good:"var(--text)"}}>{_cuN(cu.gap)} PP</span> behind {tg}.</>
+            :cu.gap<0?<>{ch} is <span style={{color:pact?bad:good}}>{_cuN(-cu.gap)} PP ahead</span> of {tg}.</>:<>{ch} and {tg} are level.</>}
+          <div style={{fontSize:12,fontWeight:600,color:"var(--muted)",marginTop:4}}>{ch} {_cuN(cu.totals.c)} PP · {tg} {_cuN(cu.totals.t)} PP · paces (last {cu.paceDays} days): {ch} {_cuN(cu.paceC)}/day, {tg} {_cuN(cu.paceT)}/day</div>
         </div>
-        {pact&&<div data-testid="cu-pact" style={{...box,marginTop:10,borderColor:plan.gap<=0?bad:plan.gap<margin?"#F59E0B":good}}>
+        {pact&&<div data-testid="cu-pact" style={{...box,marginTop:10,borderColor:cu.gap<=0?bad:cu.gap<margin?"#F59E0B":good}}>
           <div style={{fontWeight:800,fontSize:14}}>📜 Pact watch</div>
-          {plan.gap<=0?<div style={{fontSize:13,marginTop:4,color:bad,fontWeight:700}}>🚨 The Power Points Pact is broken. Penalty is due!</div>:<>
-            <div style={{fontSize:13,marginTop:4}}>Safe zone: <b>{_cuN(plan.gap)} PP</b> below {target.name}.</div>
-            <div style={{fontSize:13,marginTop:2}}>{plan.closeNow>0?<>At current paces the Pact breaks in <b>{_cuWhen(plan.dAt)}</b> (around {_cuDate(_addDaysStr(todayStr(),plan.dAt))}).</>:<>At current paces {chaser.name} is not gaining. The Pact is safe.</>}</div>
-            <div style={{fontSize:13,marginTop:2}}>Headroom: {chaser.name} can earn up to <b>{_cuN(Math.max(0,plan.paceT-plan.paceC))} PP a day more</b> than now and still never catch {target.name} at his pace.</div>
-            {plan.gap<margin&&<div style={{fontSize:13,marginTop:6,fontWeight:800,color:"#B45309"}}>⚠️ Within {_cuN(margin)} PP of breaking the Pact. Ease off, or get {target.name} moving!</div>}
-            <div style={{display:"flex",gap:6,alignItems:"center",marginTop:8,flexWrap:"wrap",fontSize:12,color:"var(--muted)"}}>Warn me within
-              {[1000,5000,20000].map(v=><button key={v} data-testid={"cu-margin-"+v} aria-pressed={margin===v} onClick={()=>setMargin(v)} style={{border:"1px solid var(--line)",borderRadius:999,padding:"3px 9px",fontSize:12,fontWeight:700,cursor:"pointer",background:margin===v?"var(--accent)":"var(--card)",color:margin===v?"var(--on-accent,#fff)":"var(--text)"}}>{_cuN(v)} PP</button>)}</div>
+          {cu.gap<=0?<div style={{fontSize:13,marginTop:4,color:bad,fontWeight:700}}>🚨 The Power Points Pact is broken. Penalty is due!</div>:<>
+            <div style={{fontSize:13,marginTop:4}}>Safe zone: <b>{_cuN(cu.gap)} PP</b> below {tg}.</div>
+            {cu.closeNow>0
+              ?<div data-testid="cu-pact-closing" style={{fontSize:13,marginTop:2}}>{ch} is gaining <b>{_cuN(cu.closeNow)} PP a day</b>. At current paces the Pact would break in <b>{_cuWhen(cu.dAt)}</b>.</div>
+              :cu.paceT-cu.paceC>=1
+                ?<div data-testid="cu-pact-headroom" style={{fontSize:13,marginTop:2}}>{ch} isn't gaining. Headroom: {ch} can earn up to <b>{_cuN(cu.paceT-cu.paceC)} PP a day more</b> than now and still never catch {tg} at his pace.</div>
+                :<div data-testid="cu-pact-headroom" style={{fontSize:13,marginTop:2}}>Neither is gaining on the other right now (same pace over the last {cu.paceDays} days).</div>}
+            {cu.gap<margin&&<div style={{fontSize:13,marginTop:6,fontWeight:800,color:"#B45309"}}>⚠️ Within {_cuN(margin)} PP of breaking the Pact.</div>}
+            <div style={{display:"flex",gap:6,alignItems:"center",marginTop:8,flexWrap:"wrap",fontSize:12,color:"var(--muted)"}}>Pact line
+              {[1000,5000,20000].map(v=><button key={v} data-testid={"cu-margin-"+v} aria-pressed={margin===v} onClick={()=>setMargin(v)} style={chip(margin===v)}>{_cuN(v)} PP below</button>)}</div>
           </>}
         </div>}
-        <div style={head}>PACE · last {plan.paceDays} full day{plan.paceDays===1?"":"s"} (PP per day)</div>
-        <div style={row}><span>{chaser.name}</span><b>{_cuN(plan.paceC)}</b></div>
-        <div style={row}><span>{target.name}</span><b>{_cuN(plan.paceT)}</b></div>
-        <div style={row}><span>{plan.gap>0?(plan.closeNow>0?"Gap shrinks by":"Gap grows by"):(plan.closeNow>=0?"Lead grows by":"Lead shrinks by")}</span><b style={{color:(plan.gap>0?plan.closeNow>0:plan.closeNow>=0)?good:bad}}>{_cuN(Math.abs(plan.closeNow))} PP/day</b></div>
-        {plan.gap>0&&<div data-testid="cu-forecast" style={{fontSize:13,fontWeight:700,marginTop:8,color:plan.dAt?good:bad}}>{plan.dAt?`At current paces: catches up in ${_cuWhen(plan.dAt)} (around ${_cuDate(_addDaysStr(todayStr(),plan.dAt))}).`:"Not closing at current paces."}</div>}
-        {plan.gap>0&&!pact&&<>
-          <div style={head}>WHAT IT WOULD TAKE</div>
-          <div style={{fontSize:12,color:"var(--muted)",marginBottom:4}}>Extra PP a day for {chaser.name}, if {target.name} keeps their pace. Today each extra {plan.act?.name||"session"} session above target earns {_cuN(plan.act?.session)} PP{plan.egg?`, each egg ${_cuN(plan.egg)} PP`:""} (streak ×{plan.m}).</div>
-          {plan.deadlines.map(d=><div key={d.n} data-testid={"cu-need-"+d.n} style={{padding:"7px 0",borderBottom:"1px solid var(--line)",fontSize:13}}>
-            <div style={{display:"flex",justifyContent:"space-between",gap:10}}><span>Close in {d.n} days</span><b>{d.need>0?`+${_cuN(d.need)} PP/day`:"already on track"}</b></div>
-            {d.ideas.length>0&&<div style={{fontSize:12,color:"var(--muted)",marginTop:2}}>e.g. {d.ideas.join(", or ")}</div>}
-            {d.need>0&&!d.realistic&&<div style={{fontSize:12,color:"var(--muted)",marginTop:2}}>Not realistic in {d.n} days. Try a longer time frame.</div>}
-          </div>)}
-          <div style={head}>TRY A PLAN</div>
-          {plan.acts.length>1&&<label style={{fontSize:12,fontWeight:700,color:"var(--muted)"}}>Extra sessions of<select data-testid="cu-act" value={plan.act?.id||""} onChange={e=>setActId(e.target.value)} style={{...sel,marginTop:4,fontSize:13}}>{plan.acts.map(a=><option key={a.id} value={a.id}>{a.name} ({_cuN(a.session)} PP each)</option>)}</select></label>}
-          {step("Extra sessions a day",sessions,setSessions,5,"cu-sessions",`+${_cuN((plan.act?.session||0)*sessions)}/day`)}
-          {step("Personal bests a week",pbs,setPbs,7,"cu-pbs",`+${_cuN((plan.act?.pb||0)*pbs/7)}/day`)}
-          {plan.egg>0&&step("Eggs a day",eggs,setEggs,10,"cu-eggs",`+${_cuN(eggs*1000)}/day`)}
-          <div data-testid="cu-sim" style={{...box,marginTop:8,fontSize:13}}>
-            <div>New pace: <b>{_cuN(plan.simC)} PP/day</b> ({plan.extra>0?`+${_cuN(plan.extra)}`:"no change"})</div>
-            <div style={{fontWeight:800,marginTop:4,color:plan.dSim?good:bad}}>{plan.dSim?`Catches ${target.name} in ${_cuWhen(plan.dSim)} (around ${_cuDate(_addDaysStr(todayStr(),plan.dSim))}).`:`Still not catching ${target.name} at this plan.`}</div>
-            {plan.dSim&&<div style={{marginTop:6,color:"var(--muted)",fontSize:12}}>{plan.ms.map(x=>`${x.f*100}% of the gap by ${_cuDate(x.date)}`).join(" · ")}</div>}
+        {cu.gap>0&&<>
+        {/* 1. Goal → recipe */}
+        <div style={head}>1 · YOUR GOAL</div>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+          {(pact?[["pact","Stay just under the Pact line"],["half","Close half the gap"],["level","Overtake (breaks the Pact)"]]:[["level","Draw level"],["half","Close half the gap"]]).map(([g,l])=>
+            <button key={g} data-testid={"cu-goal-"+g} onClick={()=>setGoal(g)} style={chip(sim.effGoal===g)}>{l}</button>)}
+        </div>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:8,alignItems:"center",fontSize:12,color:"var(--muted)"}}>By
+          {CU_DEADLINES.map(([d,l])=><button key={d} data-testid={"cu-dl-"+d} onClick={()=>setDl(d)} style={chip(dl===d)}>{l}</button>)}
+          <span>({_cuDate(_addDaysStr(todayStr(),dl))})</span>
+        </div>
+        {recipe&&<div data-testid="cu-recipe" style={{...box,marginTop:10,fontSize:13}}>
+          <div>To {goalWord(sim.effGoal)} by {_cuDate(_addDaysStr(todayStr(),recipe.D))}, {ch} needs about <b>{_cuN(recipe.needDay)} PP a day more</b> than now (if {tg} {CU_TFACT.find(x=>x[0]===tf)[1].toLowerCase()}).</div>
+          {recipe.best?<>
+            <div style={{fontWeight:800,marginTop:8}}>Easiest way to get there:</div>
+            <ul data-testid="cu-recipe-list" style={{margin:"4px 0 0",paddingLeft:18,lineHeight:1.6}}>
+              {(()=>{ const r=base.routine, p=recipe.best.p, L=[];
+                if(p.acts!==r.acts) L.push(`Do all ${p.acts} activities every day (now ${fmt1(r.acts)})`);
+                if(p.aboveShare!==r.aboveShare) L.push(`Beat target every time, not just hit it (now ${Math.round(r.aboveShare*100)}%)`);
+                if(p.misses!==r.misses) L.push(`Never miss a day (now about ${fmt1(r.misses)} a month)`);
+                if(recipe.best.s) L.push(`${recipe.best.s} extra session${recipe.best.s>1?"s":""} a day`);
+                if(recipe.best.e) L.push(`${recipe.best.e} more egg${recipe.best.e>1?"s":""} a day`);
+                if(recipe.best.pb) L.push(`${recipe.best.pb} more PB${recipe.best.pb>1?"s":""} a week`);
+                if(p.trade) L.push("Trade new gems at the end of each month");
+                if(!L.length) L.push("Nothing extra: your current routine already gets there");
+                return L.map((t,i)=><li key={i}>{t}</li>); })()}
+            </ul>
+            <button data-testid="cu-recipe-use" onClick={()=>setPlan({...recipe.best.p})} style={{...chip(false),marginTop:8}}>Try this plan below ↓</button>
+          </>:<div style={{marginTop:6,color:bad,fontWeight:700}}>Not reachable by then, even with every lever maxed. Try a later date{sim.effGoal!=="half"?" or a smaller goal":""}.</div>}
+        </div>}
+
+        {/* 2. Plan levers */}
+        <div style={head}>2 · TRY A PLAN</div>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:8}}>
+          {sim.presets.map(x=><button key={x.id} data-testid={"cu-preset-"+x.id} onClick={()=>setPlan({...x.p})} style={{...box,textAlign:"left",cursor:"pointer",color:"var(--text)"}}>
+            <div style={{fontWeight:800,fontSize:14}}>{x.icon} {x.label}</div>
+            <div style={{fontSize:11,color:"var(--muted)",marginTop:2,minHeight:28}}>{x.desc}</div>
+            <div style={{fontSize:12,fontWeight:800,marginTop:6,color:x.days!=null?good:bad}}>{x.days===0?"Already there":x.days?_cuDate(_addDaysStr(todayStr(),x.days)):"Not within 2 years"}</div>
+            <div style={{fontSize:11,color:"var(--muted)"}}>{_cuN(x.avg)} PP/day</div>
+          </button>)}
+        </div>
+        <div style={{marginTop:8}}>
+          {stepper("Activities a day","acts",base.nActs,"cu-acts",`of ${base.nActs}`)}
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:"6px 0",borderBottom:"1px solid var(--line)",flexWrap:"wrap"}}>
+            <span style={{fontSize:13,fontWeight:600}}>Beat target</span>
+            <span style={{display:"flex",gap:6}}>{[[base.routine.aboveShare,`As now (${Math.round(base.routine.aboveShare*100)}%)`],[1,"Every time"]].map(([v,l],i)=><button key={i} data-testid={"cu-beat-"+i} onClick={()=>setP("aboveShare",v)} style={chip(plan.aboveShare===v)}>{l}</button>)}</span>
           </div>
+          {stepper("Extra sessions a day","sessions",10,"cu-sess","each scores like a full session")}
+          {stepper("Personal bests a week","pbs",14,"cu-pbs")}
+          {chaser.eggMeter&&stepper("Eggs a day","eggs",10,"cu-eggs","1,000 PP each, 2× on mystery days")}
+          {stepper("Missed days a month","misses",10,"cu-miss","a miss resets the streak multiplier")}
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:"6px 0",borderBottom:"1px solid var(--line)"}}>
+            <span style={{fontSize:13,fontWeight:600}}>Trade new gems monthly</span>
+            <button data-testid="cu-trade" aria-pressed={plan.trade} onClick={()=>setP("trade",!plan.trade)} style={chip(plan.trade)}>{plan.trade?"Yes":"No"}</button>
+          </div>
+          <button data-testid="cu-reset" onClick={()=>setPlan({...base.routine})} style={{...chip(false),marginTop:8}}>↺ Back to my routine</button>
+        </div>
+
+        {/* 3. Target scenario + lumps */}
+        <div style={head}>3 · WHAT IF {tg.toUpperCase()}…</div>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{CU_TFACT.map(([f,l])=><button key={f} data-testid={"cu-tf-"+f} onClick={()=>setTf(f)} style={chip(tf===f)}>{l}</button>)}</div>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:8}}>
+          <button data-testid="cu-tlump" aria-pressed={tLump} onClick={()=>setTLump(x=>!x)} style={chip(tLump)}>{tg} cashes in gems & badges now (+{_cuN(base.held.t.total)})</button>
+          <button data-testid="cu-clump" aria-pressed={cLump} onClick={()=>setCLump(x=>!x)} style={chip(cLump)}>{ch} cashes in gems & badges now (+{_cuN(base.held.c.total)})</button>
+        </div>
+
+        {/* 4. Result + chart */}
+        <div data-testid="cu-result" style={{...box,marginTop:14}}>
+          <div style={{fontSize:13}}>This plan: <b>{_cuN(sim.mine.avg)} PP/day</b> <span style={{color:"var(--muted)"}}>(now {_cuN(sim.now.avg)}/day · {tg} {_cuN(sim.paceT)}/day)</span></div>
+          <div data-testid="cu-plan-when" style={{fontSize:15,fontWeight:800,marginTop:4,color:sim.dPlan!=null?good:bad}}>{sim.dPlan!=null?`${ch} would ${goalWord(sim.effGoal)} in ${when(sim.dPlan)}.`:`${ch} wouldn't ${goalWord(sim.effGoal)} within 2 years on this plan.`}</div>
+          <div style={{fontSize:12,color:"var(--muted)",marginTop:2}}>Current routine: {when(sim.dNow)}{sim.dNow&&sim.dPlan&&sim.dNow>sim.dPlan?` · ${_cuN(sim.dNow-sim.dPlan)} days sooner`:""}</div>
+          <div style={{marginTop:10}}><Chart s={sim}/></div>
+          <div style={{display:"flex",gap:12,flexWrap:"wrap",fontSize:11,color:"var(--muted)",marginTop:4}}>
+            <span><b style={{color:"#16A34A"}}>━</b> {ch} on this plan</span><span><b>┅</b> {ch} as now</span><span><b style={{color:"#7C3AED"}}>━</b> {tg}</span>{sim.goalGap>0&&<span><b style={{color:"#F59E0B"}}>┅</b> goal line</span>}
+          </div>
+        </div>
+
+        {/* 5. Ranked wins */}
+        <div style={head}>BIGGEST WINS FIRST · one change at a time</div>
+        {sim.singles.map(x=><div key={x.id} data-testid="cu-win" style={row}>
+          <span>{x.label}</span>
+          <b style={{color:good,whiteSpace:"nowrap"}}>+{_cuN(x.gain)}/day{x.saved>0?` · ${_cuN(x.saved)} days sooner`:x.days&&!sim.dNow?` · gets there ${_cuDate(_addDaysStr(todayStr(),x.days))}`:""}</b>
+        </div>)}
         </>}
+
         <div style={head}>CHASE HISTORY</div>
-        <div style={row}><span>Closest {chaser.name} got</span><b>{plan.history.closest?`${_cuN(plan.history.closest.v)} PP behind · ${_cuDate(plan.history.closest.d)}`:"–"}</b></div>
-        <div style={row}><span>Biggest one-day cut</span><b>{plan.history.biggestCut?`${_cuN(plan.history.biggestCut.v)} PP · ${_cuDate(plan.history.biggestCut.d)}`:"–"}</b></div>
-        <div style={row}><span>Times the lead changed hands</span><b>{plan.history.changes}</b></div>
-        <div style={{fontSize:11,color:"var(--muted)",marginTop:8}}>Paces use the same last-28-days window as the Gap Tracker. Session values follow the app's scoring at today's streak multiplier, so they change as streaks change.</div>
-      </>}
+        <div style={row}><span>Closest {ch} got</span><b>{cu.history.closest?`${_cuN(cu.history.closest.v)} PP behind · ${_cuDate(cu.history.closest.d)}`:"–"}</b></div>
+        <div style={row}><span>Biggest one-day cut</span><b>{cu.history.biggestCut?`${_cuN(cu.history.biggestCut.v)} PP · ${_cuDate(cu.history.biggestCut.d)}`:"–"}</b></div>
+        <div style={row}><span>Times the lead changed hands</span><b>{cu.history.changes}</b></div>
+        <div style={{fontSize:11,color:"var(--muted)",marginTop:8,lineHeight:1.5}}>Starts from real paces over the last 28 days. Plan changes are scored with the app's rules (tiers, extra sessions, PBs, streak multiplier, an average of one mystery day a week, eggs) and gem trade rates, so they're estimates. Your routine is read from the same 28 days.</div>
+      </>; })()}
       </>}
     </div>}
   </div>;
@@ -10719,6 +11047,14 @@ export default function App(){
 
   const handlePatchMember=useCallback((mid,patch)=>{
     setMembers(p=>p.map(m=>m.id===mid?{...m,...patch}:m));
+  },[]);
+
+  const handleBadgeTrade=useCallback((mid,tid,trade)=>{
+    setLogs(prev=>{
+      const next={...prev,[mid]:{...(prev[mid]||{})}};
+      next[mid].badgeTrades={...(next[mid].badgeTrades||{}),[tid]:trade}; // null = undone
+      return next;
+    });
   },[]);
 
   const handleGemTrade=useCallback((mid,tid,trade)=>{
@@ -11013,7 +11349,7 @@ export default function App(){
             <MemberCard member={m} logs={logs} allMembers={shown}
               onLogAll={handleLogAll} onEggChange={handleEggChange} onEdit={m=>setEditM(m)} onNewBadge={handleBadge} year={yr} month={mo} theme={theme}
               onOpenPP={(id,view)=>{setPpPanelFor(id);setPpView(v=>({view:view||"main",n:v.n+1}));}} onGrowthSave={handleGrowthSave}
-              onGkSave={handleGkSave} onGkUpdate={handleGkUpdate} onGkDelete={handleGkDelete} onBraverySave={handleBraverySave} onBraveryDelete={handleBraveryDelete} onBraveryUpdate={handleBraveryUpdate} onIllnessSave={handleIllnessSave} onIllnessDelete={handleIllnessDelete} onOlympiadSave={handleOlympiadSave} onOlympiadDelete={handleOlympiadDelete} onOlympiadUpdate={handleOlympiadUpdate} onGoldenGoalSave={handleGoldenGoalSave} onGoldenGoalDelete={handleGoldenGoalDelete} onGemTrade={handleGemTrade} onDeleteEntry={handleDeleteEntry} onWrapped={(id,y,m)=>setWrapped({kind:"member",id,y,m})}/>
+              onGkSave={handleGkSave} onGkUpdate={handleGkUpdate} onGkDelete={handleGkDelete} onBraverySave={handleBraverySave} onBraveryDelete={handleBraveryDelete} onBraveryUpdate={handleBraveryUpdate} onIllnessSave={handleIllnessSave} onIllnessDelete={handleIllnessDelete} onOlympiadSave={handleOlympiadSave} onOlympiadDelete={handleOlympiadDelete} onOlympiadUpdate={handleOlympiadUpdate} onGoldenGoalSave={handleGoldenGoalSave} onGoldenGoalDelete={handleGoldenGoalDelete} onGemTrade={handleGemTrade} onBadgeTrade={handleBadgeTrade} onDeleteEntry={handleDeleteEntry} onWrapped={(id,y,m)=>setWrapped({kind:"member",id,y,m})}/>
           </div>
           {ppPanelFor===m.id&&<div style={{flex:"1 1 320px",maxWidth:380,minWidth:280}}>
             <PowerPointsPanel member={m} logs={logs} onPatchMember={handlePatchMember} view={ppView.view} viewNonce={ppView.n} onClose={()=>setPpPanelFor(null)}/>
