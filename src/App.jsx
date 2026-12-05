@@ -3577,35 +3577,36 @@ function BadgeTradePanel({member,logs,allMembers,heldList,onBadgeTrade,onBack,on
   const today=todayStr();
   const[sel,setSel]=useState(()=>new Set());
   const {son,dad}=agreeParties(allMembers||[]);
-  const freezes=!!(son&&son.id===member.id);
+  const cools=true; // the 6-month cooldown applies to everyone
+  const opensOn=cools?badgeTradeOpensOn(logs,member.id):null;
+  const locked=!!opensOn;
   const byTier=["gold","silver","bronze"].map(t=>({t,list:heldList.filter(b=>b.tier===t)}));
   const total=heldList.filter(b=>sel.has(b.id)).reduce((s,b)=>s+(BADGE_TRADE_PP[b.tier]||0),0);
   const allPP=heldList.reduce((s,b)=>s+(BADGE_TRADE_PP[b.tier]||0),0);
-  const toggle=id=>setSel(s=>{ const n=new Set(s); n.has(id)?n.delete(id):n.add(id); return n; });
-  const setTier=(list,on)=>setSel(s=>{ const n=new Set(s); for(const b of list) on?n.add(b.id):n.delete(b.id); return n; });
+  const toggle=id=>locked?null:setSel(s=>{ const n=new Set(s); n.has(id)?n.delete(id):n.add(id); return n; });
+  const setTier=(list,on)=>locked?null:setSel(s=>{ const n=new Set(s); for(const b of list) on?n.add(b.id):n.delete(b.id); return n; });
   let before=0, pact=null;
   try{ before=computePowerPoints(member,logs).total||0;
     if(dad&&son&&dad.id===member.id&&total>0){ const sonPP=computePowerPoints(son,logs).total||0; if(before+total>sonPP) pact={ahead:before+total-sonPP}; } }catch{}
   const trades=getBadgeTrades(logs,member.id).slice().reverse();
-  const fz=gemFreezeInfo(logs,member.id,today);
   const all=getMemberBadges(member);
   const doTrade=()=>{
-    if(!total) return;
+    if(!total||locked) return;
     const ids=heldList.filter(b=>sel.has(b.id)).map(b=>b.id);
     const tid="bt_"+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-    onBadgeTrade(member.id,tid,{day:today,at:new Date().toISOString(),badges:ids,pp:total,freeze:freezes?GEM_FREEZE_DAYS:0});
+    onBadgeTrade(member.id,tid,{day:today,at:new Date().toISOString(),badges:ids,pp:total});
     const items=heldList.filter(b=>sel.has(b.id)).map(b=>({icon:b.e,color:TC[b.tier].bd,n:1,pp:BADGE_TRADE_PP[b.tier]}));
     setSel(new Set());
-    onShow({items,pp:total,before,after:before+total,freezeUntil:freezes?_addDaysStr(today,GEM_FREEZE_DAYS):null,label:"Cashing in the badges…"});
+    onShow({items,pp:total,before,after:before+total,freezeUntil:null,label:"Cashing in the badges…",note:cools?`🔒 Next badge trade opens ${_niceDay(_addMonthsStr(today,BADGE_COOLDOWN_MONTHS))} ${_addMonthsStr(today,BADGE_COOLDOWN_MONTHS).slice(0,4)}`:null});
   };
   return <div data-testid="btrade-panel" style={{marginTop:16}}>
     <button onClick={onBack} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:13,padding:0,marginBottom:12}}>‹ Back to badges</button>
     <div style={{fontSize:16,fontWeight:800,color:C.text,marginBottom:4}}>💱 Trade badges for Power Points</div>
-    <div style={{fontSize:12,color:C.muted,marginBottom:12,lineHeight:1.5}}>Gold {BADGE_TRADE_PP.gold} · Silver {BADGE_TRADE_PP.silver} · Bronze {BADGE_TRADE_PP.bronze} PP. Traded badges can't be earned again. They stay in "Earned" with a traded stamp. Level badges can't be traded. Same-day undo.</div>
-    {fz&&<div style={{fontSize:12,padding:"8px 12px",borderRadius:10,background:"var(--t-blue)",color:"var(--ink-blue)",marginBottom:12}}>❄️ {fz.text}.</div>}
+    <div style={{fontSize:12,color:C.muted,marginBottom:12,lineHeight:1.5}}>Gold {BADGE_TRADE_PP.gold} · Silver {BADGE_TRADE_PP.silver} · Bronze {BADGE_TRADE_PP.bronze} PP. Traded badges can't be earned again. They stay in "Earned" with a traded stamp. Level badges can't be traded. Same-day undo.{cools?" After a trade, the next badge trade opens 6 months later.":""}</div>
+    {locked&&<div data-testid="btrade-locked" style={{fontSize:13,padding:"10px 12px",borderRadius:10,background:"var(--t-yellow)",color:"var(--ink-orange)",marginBottom:12,fontWeight:700,lineHeight:1.5}}>🔒 Next badge trade opens on {_niceDay(opensOn)} {opensOn.slice(0,4)} ({_daysBetweenStr(today,opensOn)} days). {member.name} keeps earning badges in the meantime.</div>}
     {heldList.length===0&&<div style={{fontSize:13,color:C.muted,padding:"16px 0"}}>No achievement badges left to trade.</div>}
     {byTier.filter(x=>x.list.length).map(({t,list})=>{ const tc=TC[t]; const allOn=list.every(b=>sel.has(b.id));
-      return <div key={t} style={{marginBottom:12}}>
+      return <div key={t} style={{marginBottom:12,...(locked?{opacity:0.45,pointerEvents:"none"}:{})}}>
         <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:6}}>
           <span style={{fontSize:11,fontWeight:800,color:tc.tx,textTransform:"uppercase",letterSpacing:0.5}}>{t} · {list.length} × {BADGE_TRADE_PP[t]} PP</span>
           <button data-testid={"btrade-tier-"+t} onClick={()=>setTier(list,!allOn)} style={{marginLeft:"auto",padding:"3px 10px",borderRadius:8,border:`1.5px solid ${tc.bd}`,background:"none",color:tc.tx,fontSize:11,fontWeight:700,cursor:"pointer"}}>{allOn?"None":"All "+t}</button>
@@ -3620,22 +3621,22 @@ function BadgeTradePanel({member,logs,allMembers,heldList,onBadgeTrade,onBack,on
             </button>; })}
         </div>
       </div>; })}
-    {heldList.length>0&&<div style={{display:"flex",gap:8}}>
+    {heldList.length>0&&!locked&&<div style={{display:"flex",gap:8}}>
       <button data-testid="btrade-all" onClick={()=>setSel(new Set(heldList.map(b=>b.id)))} style={{flex:1,padding:"8px 0",borderRadius:10,border:`1.5px solid ${C.border}`,background:C.surface,color:C.text,fontWeight:700,fontSize:12,cursor:"pointer"}}>Select everything ({_fmtPP(allPP)} PP)</button>
       <button disabled={!sel.size} onClick={()=>setSel(new Set())} style={{padding:"8px 14px",borderRadius:10,border:`1.5px solid ${C.border}`,background:C.surface,color:C.muted,fontWeight:700,fontSize:12,cursor:"pointer",opacity:sel.size?1:.5}}>Clear</button>
     </div>}
-    {total>0&&freezes&&<div data-testid="btrade-freeze-warn" style={{fontSize:12,padding:"10px 12px",borderRadius:10,background:"var(--t-blue)",color:"var(--ink-blue)",marginTop:12,lineHeight:1.5}}>
-      ❄️ <b>This restarts {member.name}'s {GEM_FREEZE_DAYS}-day Gem Vault freeze.</b> No new gems from {_niceDay(_addDaysStr(today,1))} to {_niceDay(_addDaysStr(today,GEM_FREEZE_DAYS))}.</div>}
+    {total>0&&cools&&!locked&&<div data-testid="btrade-cooldown-warn" style={{fontSize:12,padding:"10px 12px",borderRadius:10,background:"var(--t-yellow)",color:"var(--ink-orange)",marginTop:12,lineHeight:1.5}}>
+      🔒 <b>After this trade, {member.name}'s next badge trade opens on {_niceDay(_addMonthsStr(today,BADGE_COOLDOWN_MONTHS))} {_addMonthsStr(today,BADGE_COOLDOWN_MONTHS).slice(0,4)}</b> (6 months). Badges keep being earned as normal. Same-day undo lifts the lock.</div>}
     {pact&&<div data-testid="btrade-pact-warn" style={{fontSize:12,padding:"10px 12px",borderRadius:10,background:"var(--t-red)",color:"var(--ink-red)",marginTop:12,lineHeight:1.5}}>
       🚨 <b>This breaks the Power Points Pact.</b> It puts you {_fmtPP(pact.ahead)} PP ahead of {son.name}.</div>}
-    {heldList.length>0&&<button data-testid="btrade-go" disabled={!total} onClick={doTrade} style={{width:"100%",marginTop:12,padding:"13px 0",borderRadius:12,border:"none",cursor:total?"pointer":"default",
+    {heldList.length>0&&!locked&&<button data-testid="btrade-go" disabled={!total} onClick={doTrade} style={{width:"100%",marginTop:12,padding:"13px 0",borderRadius:12,border:"none",cursor:total?"pointer":"default",
       background:total?"linear-gradient(135deg,#F9A825,#FF7043)":C.border,color:total?"#2B1A00":C.muted,fontWeight:900,fontSize:15}}>
       {total?`Trade ${sel.size} badge${sel.size===1?"":"s"} for +${_fmtPP(total)} PP`:"Pick badges to trade"}</button>}
     {trades.length>0&&<div style={{marginTop:20}}>
       <div style={{fontSize:10,fontWeight:700,color:C.muted,letterSpacing:0.5,marginBottom:8}}>TRADE HISTORY</div>
       {trades.map(t=><div key={t.id} data-testid="btrade-hist" style={{display:"flex",alignItems:"center",gap:8,padding:"8px 0",borderBottom:`1px solid ${C.border}`,fontSize:12,color:C.text}}>
         <div style={{flex:1,minWidth:0}}>
-          <div><b>+{_fmtPP(t.pp)} PP</b> <span style={{color:C.muted}}>· {_niceDay(t.day)} · {t.badges.length} badge{t.badges.length===1?"":"s"}{t.freeze?` · ❄️ ${t.freeze}-day freeze`:""}</span></div>
+          <div><b>+{_fmtPP(t.pp)} PP</b> <span style={{color:C.muted}}>· {_niceDay(t.day)} · {t.badges.length} badge{t.badges.length===1?"":"s"}</span></div>
           <div style={{color:C.muted,marginTop:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.badges.map(id=>(all.find(b=>b.id===id)||{e:"🏅"}).e).join(" ")}</div>
         </div>
         {t.day===today&&<button data-testid="btrade-undo" onClick={()=>onBadgeTrade(member.id,t.id,null)} style={{padding:"5px 10px",borderRadius:8,border:`1.5px solid ${C.border}`,background:"none",color:C.text,fontSize:11,fontWeight:700,cursor:"pointer"}}>Undo</button>}
@@ -3651,6 +3652,7 @@ function BadgeDrawerImpl({member, allEarned, acts, logs, allMembers, onBadgeTrad
   const heldList       = earnedList.filter(b=>!tradedIds.has(b.id));
   const tradedCount    = earnedList.length - heldList.length;
   const [bview, setBview] = useState("main");
+  const bOpens = badgeTradeOpensOn(logs,member.id);
   const [bshow, setBshow] = useState(null);
   const lockedList     = personalBadges.filter(b=>!allEarned.has(b.id));
 
@@ -3769,7 +3771,7 @@ function BadgeDrawerImpl({member, allEarned, acts, logs, allMembers, onBadgeTrad
           {Math.round((totalEarned/totalBadges)*100)}% complete
         </div>
         {onBadgeTrade&&bview==="main"&&<button data-testid="open-btrade" onClick={()=>setBview("trade")} style={{marginTop:10,width:"100%",padding:"10px 0",borderRadius:10,border:"none",cursor:"pointer",
-          background:"linear-gradient(135deg,#F9A825,#FF7043)",color:"#2B1A00",fontWeight:900,fontSize:14}}>💱 Trade badges for PP</button>}
+          background:"linear-gradient(135deg,#F9A825,#FF7043)",color:"#2B1A00",fontWeight:900,fontSize:14}}>{bOpens?`🔒 Next badge trade opens ${_niceDay(bOpens)} ${bOpens.slice(0,4)}`:"💱 Trade badges for PP"}</button>}
       </div>
       <div style={{flex:1,overflowY:"auto",padding:"0 24px 24px"}}>
         {bview==="trade"&&<BadgeTradePanel member={member} logs={logs} allMembers={allMembers} heldList={heldList} onBadgeTrade={onBadgeTrade} onBack={()=>setBview("main")} onShow={setBshow}/>}
@@ -5030,9 +5032,22 @@ function tradedBadgeIds(logs, mid){
   for(const t of getBadgeTrades(logs,mid)) if(t.day<=today) for(const id of t.badges) s.add(id);
   return s;
 }
-// Gem and badge trades with freeze>0 both freeze the Gem Vault
+// Only gem trades freeze the Gem Vault (badge trades have a 6-month cooldown instead)
 function gemFreezeWindows(logs, mid){
-  return [...getGemTrades(logs,mid), ...getBadgeTrades(logs,mid)].filter(t=>t.freeze>0).map(t=>[_addDaysStr(t.day,1),_addDaysStr(t.day,t.freeze)]);
+  return getGemTrades(logs,mid).filter(t=>t.freeze>0).map(t=>[_addDaysStr(t.day,1),_addDaysStr(t.day,t.freeze)]);
+}
+// Badge trade cooldown (everyone): after a badge trade, the next one opens 6 calendar months later
+const BADGE_COOLDOWN_MONTHS=6;
+function _addMonthsStr(ds, n){
+  const [y,m,d]=ds.split("-").map(Number); const t=new Date(Date.UTC(y,m-1+n,1));
+  const last=new Date(Date.UTC(t.getUTCFullYear(),t.getUTCMonth()+1,0)).getUTCDate();
+  return `${t.getUTCFullYear()}-${String(t.getUTCMonth()+1).padStart(2,"0")}-${String(Math.min(d,last)).padStart(2,"0")}`;
+}
+function badgeTradeOpensOn(logs, mid){ // date the next badge trade is allowed, or null if open now
+  const ts=getBadgeTrades(logs,mid); if(!ts.length) return null;
+  const last=ts.reduce((m,t)=>t.day>m?t.day:m, ts[0].day);
+  const opens=_addMonthsStr(last, BADGE_COOLDOWN_MONTHS);
+  return opens>todayStr() ? opens : null;
 }
 function gemFreezeUntil(logs, mid, today){ // last frozen day still ahead (or today), else null
   let end=null; for(const [a,b] of gemFreezeWindows(logs,mid)) if(b>=today && (!end||b>end)) end=b;
@@ -5480,7 +5495,7 @@ const _niceDay=ds=>ds?new Date(ds+"T12:00:00").toLocaleDateString("en-GB",{day:"
 
 // Full-screen show: the traded gems pop in around the screen, fly into the PP orb one by one, the counter rolls up,
 // then a burst. Tap anywhere after the burst to close.
-function GemTradeShow({items,pp,member,before,after,freezeUntil,onDone,label}){
+function GemTradeShow({items,pp,member,before,after,freezeUntil,onDone,label,note}){
   const reduce=useMemo(()=>{ try{ return window.matchMedia("(prefers-reduced-motion: reduce)").matches; }catch{ return false; } },[]);
   const[shown,setShown]=useState(0); const target=useRef(0); const shownRef=useRef(0);
   const[phase,setPhase]=useState("gather"); // gather → fly → burst
@@ -5564,6 +5579,7 @@ function GemTradeShow({items,pp,member,before,after,freezeUntil,onDone,label}){
           <div style={{fontSize:"clamp(22px,5vw,30px)",fontWeight:900}}>Trade complete! 🎉</div>
           <div style={{fontSize:15,opacity:.85,marginTop:4}}>{member.name}: {_fmtPP(before)} → <b>{_fmtPP(after)} PP</b></div>
           {levelUp&&<div style={{fontSize:16,fontWeight:800,color:"#FFD54F",marginTop:8}}>{lvAfter.icon} Level up! Level {lvAfter.level}: {lvAfter.title}</div>}
+          {note&&<div style={{fontSize:14,marginTop:8,color:"#FFD54F"}}>{note}</div>}
           {freezeUntil&&<div style={{fontSize:14,marginTop:8,color:"#8EC0FF"}}>❄️ Gem Vault frozen: no new gems until {_niceDay(_addDaysStr(freezeUntil,1))}</div>}
           <div style={{fontSize:12,opacity:.5,marginTop:14}}>Tap anywhere to close</div>
         </div>}
