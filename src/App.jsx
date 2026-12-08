@@ -3597,13 +3597,13 @@ function BadgeTradePanel({member,logs,allMembers,heldList,onBadgeTrade,onBack,on
     onBadgeTrade(member.id,tid,{day:today,at:new Date().toISOString(),badges:ids,pp:total});
     const items=heldList.filter(b=>sel.has(b.id)).map(b=>({icon:b.e,color:TC[b.tier].bd,n:1,pp:BADGE_TRADE_PP[b.tier]}));
     setSel(new Set());
-    onShow({items,pp:total,before,after:before+total,freezeUntil:null,label:"Cashing in the badges…",note:cools?`🔒 Next badge trade opens ${_niceDay(_addMonthsStr(today,BADGE_COOLDOWN_MONTHS))} ${_addMonthsStr(today,BADGE_COOLDOWN_MONTHS).slice(0,4)}`:null});
+    onShow({items,pp:total,before,after:before+total,freezeUntil:null,label:"Cashing in the badges…",note:cools?`🔒 Next badge trade opens ${_niceDay(badgeOpensAfterTrade(today))} ${badgeOpensAfterTrade(today).slice(0,4)}`:null});
   };
   return <div data-testid="btrade-panel" style={{marginTop:16}}>
     <button onClick={onBack} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:13,padding:0,marginBottom:12}}>‹ Back to badges</button>
     <div style={{fontSize:16,fontWeight:800,color:C.text,marginBottom:4}}>💱 Trade badges for Power Points</div>
-    <div style={{fontSize:12,color:C.muted,marginBottom:12,lineHeight:1.5}}>Gold {BADGE_TRADE_PP.gold} · Silver {BADGE_TRADE_PP.silver} · Bronze {BADGE_TRADE_PP.bronze} PP. Traded badges can't be earned again. They stay in "Earned" with a traded stamp. Level badges can't be traded. Same-day undo.{cools?" After a trade, the next badge trade opens 6 months later.":""}</div>
-    {locked&&<div data-testid="btrade-locked" style={{fontSize:13,padding:"10px 12px",borderRadius:10,background:"var(--t-yellow)",color:"var(--ink-orange)",marginBottom:12,fontWeight:700,lineHeight:1.5}}>🔒 Next badge trade opens on {_niceDay(opensOn)} {opensOn.slice(0,4)} ({_daysBetweenStr(today,opensOn)} days). {member.name} keeps earning badges in the meantime.</div>}
+    <div style={{fontSize:12,color:C.muted,marginBottom:12,lineHeight:1.5}}>Gold {BADGE_TRADE_PP.gold} · Silver {BADGE_TRADE_PP.silver} · Bronze {BADGE_TRADE_PP.bronze} PP. Traded badges can't be earned again. They stay in "Earned" with a traded stamp. Level badges can't be traded. Same-day undo.{cools?(today<BADGE_TRADE_BDAY_OPEN?" After a trade, the next badge trade opens on Vik's birthday, 15 Mar 2027.":" After a trade, the next badge trade opens 6 months later."):""}</div>
+    {locked&&<div data-testid="btrade-locked" style={{fontSize:13,padding:"10px 12px",borderRadius:10,background:"var(--t-yellow)",color:"var(--ink-orange)",marginBottom:12,fontWeight:700,lineHeight:1.5}}>🔒 Next badge trade opens on {_niceDay(opensOn)} {opensOn.slice(0,4)} ({_daysBetweenStr(today,opensOn)} days{opensOn===BADGE_TRADE_BDAY_OPEN?", Vik's birthday 🎂":""}). {member.name} keeps earning badges in the meantime.</div>}
     {heldList.length===0&&<div style={{fontSize:13,color:C.muted,padding:"16px 0"}}>No achievement badges left to trade.</div>}
     {byTier.filter(x=>x.list.length).map(({t,list})=>{ const tc=TC[t]; const allOn=list.every(b=>sel.has(b.id));
       return <div key={t} style={{marginBottom:12,...(locked?{opacity:0.45,pointerEvents:"none"}:{})}}>
@@ -3626,7 +3626,7 @@ function BadgeTradePanel({member,logs,allMembers,heldList,onBadgeTrade,onBack,on
       <button disabled={!sel.size} onClick={()=>setSel(new Set())} style={{padding:"8px 14px",borderRadius:10,border:`1.5px solid ${C.border}`,background:C.surface,color:C.muted,fontWeight:700,fontSize:12,cursor:"pointer",opacity:sel.size?1:.5}}>Clear</button>
     </div>}
     {total>0&&cools&&!locked&&<div data-testid="btrade-cooldown-warn" style={{fontSize:12,padding:"10px 12px",borderRadius:10,background:"var(--t-yellow)",color:"var(--ink-orange)",marginTop:12,lineHeight:1.5}}>
-      🔒 <b>After this trade, {member.name}'s next badge trade opens on {_niceDay(_addMonthsStr(today,BADGE_COOLDOWN_MONTHS))} {_addMonthsStr(today,BADGE_COOLDOWN_MONTHS).slice(0,4)}</b> (6 months). Badges keep being earned as normal. Same-day undo lifts the lock.</div>}
+      🔒 <b>After this trade, {member.name}'s next badge trade opens on {_niceDay(badgeOpensAfterTrade(today))} {badgeOpensAfterTrade(today).slice(0,4)}</b>{badgeOpensAfterTrade(today)===BADGE_TRADE_BDAY_OPEN?" (Vik's birthday 🎂)":" (6 months)"}. Badges keep being earned as normal. Same-day undo lifts the lock.</div>}
     {pact&&<div data-testid="btrade-pact-warn" style={{fontSize:12,padding:"10px 12px",borderRadius:10,background:"var(--t-red)",color:"var(--ink-red)",marginTop:12,lineHeight:1.5}}>
       🚨 <b>This breaks the Power Points Pact.</b> It puts you {_fmtPP(pact.ahead)} PP ahead of {son.name}.</div>}
     {heldList.length>0&&!locked&&<button data-testid="btrade-go" disabled={!total} onClick={doTrade} style={{width:"100%",marginTop:12,padding:"13px 0",borderRadius:12,border:"none",cursor:total?"pointer":"default",
@@ -5043,10 +5043,15 @@ function _addMonthsStr(ds, n){
   const last=new Date(Date.UTC(t.getUTCFullYear(),t.getUTCMonth()+1,0)).getUTCDate();
   return `${t.getUTCFullYear()}-${String(t.getUTCMonth()+1).padStart(2,"0")}-${String(Math.min(d,last)).padStart(2,"0")}`;
 }
+// Special opening day: badge trades made before Vik's birthday (15 Mar 2027) unlock on that day instead of 6 months later
+const BADGE_TRADE_BDAY_OPEN="2027-03-15";
+function badgeOpensAfterTrade(day){
+  return day<BADGE_TRADE_BDAY_OPEN ? BADGE_TRADE_BDAY_OPEN : _addMonthsStr(day, BADGE_COOLDOWN_MONTHS);
+}
 function badgeTradeOpensOn(logs, mid){ // date the next badge trade is allowed, or null if open now
   const ts=getBadgeTrades(logs,mid); if(!ts.length) return null;
   const last=ts.reduce((m,t)=>t.day>m?t.day:m, ts[0].day);
-  const opens=_addMonthsStr(last, BADGE_COOLDOWN_MONTHS);
+  const opens=badgeOpensAfterTrade(last);
   return opens>todayStr() ? opens : null;
 }
 function gemFreezeUntil(logs, mid, today){ // last frozen day still ahead (or today), else null
