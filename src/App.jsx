@@ -276,8 +276,8 @@ button:active:not(:disabled){transform:scale(.97);}
 .mc{display:flex;flex-wrap:wrap;gap:var(--gap,16px);align-items:stretch;}
 .mc>*{flex:1 1 100%;min-width:0;}
 .mc>.mc-today{flex:1 1 100%;}
-.mc>.mc-hero{flex:2 1 420px;}
-.mc>.mc-cons{flex:1 1 240px;}
+.mc>.mc-hero{flex:1 1 100%;}
+.mc>.mc-cons{flex:1 1 100%;}
 .mc>.mc-egg{flex:1 1 500px;}
 .mc>.mc-gem{flex:1 1 500px;}
 .mc>.mc-small{flex:1 1 400px;}
@@ -3899,31 +3899,34 @@ function levelPosition(total){
 function LevelPathStrip({total, color, onOpen, member}){
   const cur = getLevel(total, member);
   const idx = PP_LEVELS.findIndex(l=>l.level===cur.level);
-  const SHOW = 4;
+  const SHOW = 8; // up to 8 levels; the ones that don't fit the row's width are hidden (they wrap onto a clipped 2nd line)
   const start = Math.max(0, Math.min(idx, PP_LEVELS.length-SHOW));
   const path = levelsOf(member).slice(start, start+SHOW);
-  return <div onClick={onOpen} title="See all levels" style={{
-      display:"flex",alignItems:"center",gap:6,overflowX:"auto",whiteSpace:"nowrap",
+  return <div data-testid="lvpath" onClick={onOpen} title="See all levels" style={{
+      display:"flex",alignItems:"center",gap:8,whiteSpace:"nowrap",
       background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:"8px 10px",
-      marginBottom:12,cursor:"pointer",scrollbarWidth:"none"}}>
+      marginBottom:12,cursor:"pointer"}}>
     <span style={{fontSize:10,fontWeight:700,color:C.muted,letterSpacing:0.5,flexShrink:0}}>🪜 PATH</span>
+    <div style={{flex:1,minWidth:0,display:"flex",flexWrap:"wrap",alignItems:"center",columnGap:6,rowGap:20,height:28,overflow:"hidden"}}>
     {path.map((l,i)=>{
       const isCur = l.level===cur.level, done = total>=l.pp && !isCur, isNext = l.level===cur.level+1;
-      return <span key={l.level} style={{display:"inline-flex",alignItems:"center",gap:6,flexShrink:0}}>
-        {i>0&&<span style={{color:C.muted,fontSize:11}}>→</span>}
-        <span style={{display:"inline-flex",alignItems:"center",gap:5,padding:"4px 9px",borderRadius:99,
+      return <span key={l.level} data-testid="lvpath-item" style={{display:"inline-flex",alignItems:"center",gap:4,flexShrink:0,height:28}}>
+        {i>0&&<span style={{color:C.muted,fontSize:10}}>→</span>}
+        <span title={`Level ${l.level}: ${l.title}`} style={{display:"inline-flex",alignItems:"center",gap:4,padding:"3px 8px",borderRadius:99,
           background:isCur?"#1a1a2e":"transparent",
           border:`1px solid ${isCur?"#FFD700":isNext?(color||C.border):C.border}`,
           opacity:isCur||isNext||done?1:0.55}}>
-          <span style={{fontSize:13}}>{l.icon}</span>
+          <span style={{fontSize:12}}>{l.icon}</span>
           <span style={{fontSize:11,fontWeight:isCur?800:600,color:isCur?"#FFD700":C.text}}>{l.title}</span>
-          <span style={{fontSize:10,color:isCur?"rgba(255,255,255,0.5)":C.muted}}>
-            {isCur?`Lv ${l.level}`:isNext?`${fmtPPShort(l.pp-total)} to go`:`Lv ${l.level}`}
-          </span>
+          {(isCur||isNext)&&<span style={{fontSize:10,color:isCur?"rgba(255,255,255,0.5)":C.muted}}>
+            {isCur?`Lv ${l.level}`:`${fmtPPShort(l.pp-total)} to go`}
+          </span>}
+          {!isCur&&!isNext&&<span style={{fontSize:9,color:C.muted}}>{l.level}</span>}
         </span>
       </span>;
     })}
-    <span style={{marginLeft:"auto",fontSize:11,color:C.muted,flexShrink:0,paddingLeft:6}}>›</span>
+    </div>
+    <span style={{fontSize:11,color:C.muted,flexShrink:0,paddingLeft:2}}>›</span>
   </div>;
 }
 
@@ -6141,7 +6144,7 @@ function MemberCard({member,logs,allMembers,onLogAll,onEggChange,onEdit,onNewBad
     </div>
 
     </div>
-    <div className="mc-cons ff-card ff-in" style={{padding:"18px 20px"}}>
+    <div className="mc-cons ff-card ff-in" style={{padding:"14px 20px"}}>
     {/* Consistency */}
     <div style={{marginBottom:12}}>
       <div style={{display:"flex",justifyContent:"space-between",marginBottom:4}}>
@@ -6156,7 +6159,7 @@ function MemberCard({member,logs,allMembers,onLogAll,onEggChange,onEdit,onNewBad
       const {done, missed, remaining} = memberMonthSummary(member, logs, year, month);
       const used=shieldsUsed(logs,member.id,acts);
       const left=4-used;
-      return <div style={{display:"flex",gap:12,marginBottom:12,marginTop:-6,flexWrap:"wrap"}}>
+      return <div style={{display:"flex",gap:12,marginBottom:0,marginTop:-6,flexWrap:"wrap"}}>
         <span style={{fontSize:12,color:C.done,fontWeight:600}}>✓ {done} done</span>
         <span style={{fontSize:12,color:C.missed,fontWeight:600}}>✗ {missed} missed</span>
         {used>0&&<span style={{fontSize:12,color:"var(--ink-blue)",fontWeight:600}}>🛡️ {used} used</span>}
